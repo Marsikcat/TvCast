@@ -1,0 +1,155 @@
+<Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+      xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+      Width="900" Height="552" Background="#171724" TextElement.FontFamily="Segoe UI"
+      TextElement.Foreground="#FFFBF9" TextElement.FontSize="15" TextOptions.TextFormattingMode="Display">
+  <Grid.Resources>
+    <Style x:Key="Button" TargetType="Button">
+      <Setter Property="Background" Value="#382A31"/>
+      <Setter Property="Foreground" Value="#FFB180"/>
+      <Setter Property="BorderBrush" Value="#614344"/>
+      <Setter Property="FontFamily" Value="Segoe UI Semibold"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border Name="Shell" Background="{TemplateBinding Background}" CornerRadius="12"
+                    BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1">
+              <ContentPresenter VerticalAlignment="Center" HorizontalAlignment="Center"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Shell" Property="Opacity" Value=".86"/></Trigger>
+              <Trigger Property="IsPressed" Value="True"><Setter TargetName="Shell" Property="Opacity" Value=".68"/></Trigger>
+              <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Shell" Property="BorderBrush" Value="White"/></Trigger>
+              <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Shell" Property="Opacity" Value=".60"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style TargetType="RadioButton">
+      <Setter Property="Foreground" Value="#C4C2D3"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="RadioButton">
+            <Border Name="Segment" Background="Transparent" CornerRadius="9" BorderThickness="1" BorderBrush="Transparent">
+              <ContentPresenter VerticalAlignment="Center" HorizontalAlignment="Center"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Segment" Property="Background" Value="#292738"/></Trigger>
+              <Trigger Property="IsChecked" Value="True">
+                <Setter TargetName="Segment" Property="Background" Value="#FFAA76"/>
+                <Setter Property="Foreground" Value="#291B1C"/>
+                <Setter Property="FontFamily" Value="Segoe UI Semibold"/>
+              </Trigger>
+              <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Segment" Property="BorderBrush" Value="#FFFFFF"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style x:Key="Label" TargetType="TextBlock">
+      <Setter Property="FontFamily" Value="Segoe UI Semibold"/>
+      <Setter Property="FontSize" Value="16"/>
+    </Style>
+    <Style x:Key="Action" TargetType="Button" BasedOn="{StaticResource Button}">
+      <Setter Property="Height" Value="56"/>
+      <Setter Property="Foreground" Value="#291B1C"/>
+      <Setter Property="Background" Value="#FFAA76"/>
+      <Setter Property="BorderBrush" Value="#FFAA76"/>
+      <Setter Property="FontSize" Value="17"/>
+    </Style>
+    <Geometry x:Key="Mark">M2,9 V3 Q2,2 3,2 H22 Q23,2 23,3 V18 Q23,19 22,19 H14 M2,12 A8,8 0 0 1 10,20 M2,16 A4,4 0 0 1 6,20 M2,20 L2.1,20</Geometry>
+  </Grid.Resources>
+  <Grid.ColumnDefinitions><ColumnDefinition Width="382"/><ColumnDefinition/></Grid.ColumnDefinitions>
+  <Grid ClipToBounds="True">
+    <Border Name="Landscape" Background="#27253F"/>
+    <StackPanel Margin="32,32,20,0" VerticalAlignment="Top">
+      <StackPanel Orientation="Horizontal">
+        <Viewbox Width="34" Height="34">
+          <Canvas Width="25" Height="22">
+            <Path Data="{StaticResource Mark}" Stroke="#FFAA76" StrokeThickness="2.1" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+            <Path Data="M11,6 L18,10 L11,14 Z" Fill="#FFAA76"/>
+          </Canvas>
+        </Viewbox>
+        <TextBlock Text="Экран на ТВ" FontSize="21" Margin="12,1,0,0" FontFamily="Segoe UI Semibold"/>
+      </StackPanel>
+      <TextBlock Name="Headline" Text="Покажите экран&#10;на телевизоре" FontSize="38" Margin="-2,35,0,0"
+                 LineHeight="44" LineStackingStrategy="BlockLineHeight" FontFamily="Segoe UI Semibold"/>
+    </StackPanel>
+    <StackPanel VerticalAlignment="Bottom" Margin="32,0,22,32">
+      <Path Stroke="#FFB487" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+            Data="M0,4 Q12,-6 24,4 M4,8 Q12,1 20,8 M8,12 Q12,8 16,12 M12,16 L12.1,16" Margin="0,0,0,14"/>
+      <TextBlock Name="Instruction" Text="Откройте «Экран по сети» на ТВ.&#10;Подключите телевизор и компьютер&#10;к одной сети." LineHeight="23"
+                 Foreground="#F6F1F8" FontSize="16" TextWrapping="Wrap" Height="72"/>
+    </StackPanel>
+  </Grid>
+  <Grid Grid.Column="1" Margin="42,0">
+    <StackPanel Name="Form" VerticalAlignment="Center">
+      <TextBlock Text="Подключение" FontSize="29" FontFamily="Segoe UI Semibold"/>
+      <TextBlock Name="Notice" Text="Введите адрес и код с экрана ТВ" FontSize="14" Foreground="#BBBACB" Height="30"
+                 Margin="0,6,0,12" TextTrimming="CharacterEllipsis" AutomationProperties.LiveSetting="Polite"/>
+      <TextBlock Text="Телевизор" Style="{StaticResource Label}"/>
+      <Grid Margin="0,9,0,20" Height="48">
+        <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="12"/><ColumnDefinition Width="116"/></Grid.ColumnDefinitions>
+        <Border Name="AddressBorder" Background="#10111C" BorderBrush="#3A3A4C" BorderThickness="1" CornerRadius="12">
+          <Grid Margin="15,0">
+            <Path Stroke="#BFBDD0" StrokeThickness="1.7" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                  HorizontalAlignment="Left" VerticalAlignment="Center" Data="M1,1 H22 V15 H1 Z M12,15 V19 M6,19 H18"/>
+            <TextBlock Name="Placeholder" Text="IP-адрес телевизора" Margin="36,0,0,0" Foreground="#9795A9" VerticalAlignment="Center"/>
+            <TextBox Name="Address" Margin="34,0,0,0" Background="Transparent" BorderThickness="0" Foreground="White" MaxLength="15"
+                     CaretBrush="#FFAA76" VerticalContentAlignment="Center" FontSize="17" AutomationProperties.Name="IP-адрес телевизора"/>
+          </Grid>
+        </Border>
+        <Button Grid.Column="2" Name="Search" Style="{StaticResource Button}">
+          <StackPanel Orientation="Horizontal">
+            <Path Data="M16,6 A8,8 0 1 0 17,12 M16,1 V6 H11" Stroke="#FFAA76" StrokeThickness="1.8"
+                  StrokeLineJoin="Round" StrokeEndLineCap="Round" VerticalAlignment="Center" Margin="0,0,9,0"/>
+            <TextBlock Text="Найти"/>
+          </StackPanel>
+        </Button>
+        <Popup Name="Choices" StaysOpen="False" AllowsTransparency="True" Placement="Bottom" PlacementTarget="{Binding ElementName=AddressBorder}">
+          <Border Width="306" Margin="0,4" Padding="6" CornerRadius="10" Background="#292839" BorderBrush="#4C495F" BorderThickness="1">
+            <ListBox Name="Devices" MaxHeight="175" Background="#292839" Foreground="White" BorderThickness="0" FontSize="15" ScrollViewer.HorizontalScrollBarVisibility="Disabled"/>
+          </Border>
+        </Popup>
+      </Grid>
+      <TextBlock Text="Код с экрана ТВ" Style="{StaticResource Label}"/>
+      <Grid Height="64" Margin="0,10,0,21">
+        <Grid Name="Cells" IsHitTestVisible="False"/>
+        <TextBox Name="Code" Opacity="0" Background="Transparent" BorderThickness="0" MaxLength="6"
+                 AutomationProperties.Name="Код с экрана ТВ, шесть цифр" FontSize="25" InputMethod.IsInputMethodEnabled="False"/>
+      </Grid>
+      <StackPanel Orientation="Horizontal">
+        <Path Data="M1,7 H5 L11,2 V18 L5,13 H1 Z M15,7 Q18,10 15,13 M18,4 Q24,10 18,16" Stroke="#FFAA76" StrokeThickness="1.7"
+              StrokeLineJoin="Round" VerticalAlignment="Center" Margin="0,0,10,0"/>
+        <TextBlock Text="Звук" Style="{StaticResource Label}"/>
+      </StackPanel>
+      <Border Background="#10111C" BorderBrush="#383849" CornerRadius="12" BorderThickness="1" Height="52" Padding="4" Margin="0,10,0,24">
+        <UniformGrid Rows="1">
+          <RadioButton Name="TVOnly" GroupName="audio" IsChecked="True" Content="Только ТВ"/>
+          <RadioButton Name="Both" GroupName="audio" Content="ТВ и ПК"/>
+          <RadioButton Name="Silent" GroupName="audio" Content="Без звука"/>
+        </UniformGrid>
+      </Border>
+      <Button Name="Start" Style="{StaticResource Action}" IsDefault="True">
+        <StackPanel Orientation="Horizontal">
+          <Path Data="{StaticResource Mark}" Stroke="#291B1C" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Margin="0,0,12,0" VerticalAlignment="Center"/>
+          <TextBlock Text="Начать трансляцию"/>
+        </StackPanel>
+      </Button>
+    </StackPanel>
+    <StackPanel Name="Playing" Visibility="Collapsed" VerticalAlignment="Center">
+      <TextBlock Name="LiveHeading" Text="Подключение…" FontSize="29" FontFamily="Segoe UI Semibold"/>
+      <TextBlock Name="Destination" Foreground="#C3BFD0" Margin="0,8,0,32"/>
+      <Border Background="#10111C" BorderBrush="#383849" CornerRadius="18" BorderThickness="1" Padding="25,28">
+        <StackPanel>
+          <TextBlock Name="Duration" FontSize="52" Text="00:00" FontFamily="Segoe UI Semibold" Foreground="#FFB281" HorizontalAlignment="Center"/>
+          <TextBlock Name="Rate" Text="Ожидание первого кадра" HorizontalAlignment="Center" Margin="0,12,0,8"/>
+          <TextBlock Name="AudioStatus" HorizontalAlignment="Center" Foreground="#BFBDCE"/>
+        </StackPanel>
+      </Border>
+      <Button Name="Stop" Style="{StaticResource Action}" Margin="0,32,0,0" Content="Отменить"/>
+    </StackPanel>
+  </Grid>
+</Grid>
