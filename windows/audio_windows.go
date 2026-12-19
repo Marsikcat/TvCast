@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"runtime"
+	"sync"
 	"syscall"
 	"time"
 	"unsafe"
@@ -128,23 +129,42 @@ func captureLoopback(ctx context.Context, send func([]byte) error, tvOnly bool) 
 		defer restore()
 	}
 
-	ticker := time.NewTicker(5 * time.Millisecond)
+	ticker := time.NewTicker(4 * time.Millisecond)
 	defer ticker.Stop()
 	pcm := make([]byte, 32768)
+	var gaps loopbackGaps
+	// Opening a new Windows playback stream can block GetNextPacketSize.
+	// Keep the playout clock independent of that COM call.
+	clockCtx, stopClock := context.WithCancel(ctx)
+	clockDone := make(chan error, 1)
+	go func() {
+		defer close(clockDone)
+		clockDone <- gaps.run(clockCtx, send)
+	}()
+	defer func() {
+		stopClock()
+		<-clockDone
+	}()
 	for {
 		select {
 		case <-ctx.Done():
 			return nil
+		case err := <-clockDone:
+			return err
 		case <-ticker.C:
 			for ctx.Err() == nil {
 				size, err := capturePacket(capture, pcm)
-				if err != nil || size == 0 {
-					if err != nil {
-						return err
-					}
+				if err != nil {
+					return err
+				}
+				if size == 0 {
 					break
 				}
-				if err = send(pcm[:size]); err != nil {
+				gaps.mu.Lock()
+				gaps.active(time.Now())
+				err = send(pcm[:size])
+				gaps.mu.Unlock()
+				if err != nil {
 					if ctx.Err() != nil {
 						return nil
 					}
@@ -153,6 +173,52 @@ func captureLoopback(ctx context.Context, send func([]byte) error, tvOnly bool) 
 			}
 		}
 	}
+}
+
+// Some WASAPI endpoints stop producing packets between sounds. Preserve
+// the receiver's playout buffer through idle periods without recording or
+// replaying any old audio. Never catch up a long stall with a burst.
+type loopbackGaps struct {
+	mu      sync.Mutex
+	next    time.Time
+	silence [audioRate * audioBlockBytes / 100]byte
+}
+
+func (g *loopbackGaps) run(ctx context.Context, send func([]byte) error) error {
+	tick := time.NewTicker(5 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-tick.C:
+			g.mu.Lock()
+			var err error
+			if g.pad(time.Now()) {
+				err = send(g.silence[:])
+			}
+			g.mu.Unlock()
+			if err != nil {
+				return err
+			}
+		}
+	}
+}
+
+func (g *loopbackGaps) active(now time.Time) {
+	// Allow time for two normal 10 ms capture periods and scheduler jitter.
+	g.next = now.Add(25 * time.Millisecond)
+}
+
+func (g *loopbackGaps) pad(now time.Time) bool {
+	if g.next.IsZero() || now.Before(g.next) {
+		return false
+	}
+	if now.Sub(g.next) >= 10*time.Millisecond {
+		g.next = now
+	}
+	g.next = g.next.Add(10 * time.Millisecond)
+	return true
 }
 
 func muteOutput(endpoint *comObject) (func(), error) {

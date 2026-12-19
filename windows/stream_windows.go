@@ -6,8 +6,12 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
+	"path/filepath"
 	"sync"
+	"syscall"
 	"time"
+	"unsafe"
 )
 
 const (
@@ -15,8 +19,46 @@ const (
 	maxQueuedPCM      = 10
 	maxQueuedBytes    = 2 << 20
 	maxPacketAge      = 90 * time.Millisecond
-	audioWait         = 15 * time.Millisecond
+	audioWait         = 10 * time.Millisecond
 )
+
+// Request Windows' audio/video traffic class only for the paired TCP
+// socket. Closing the qWave handle removes its flow. This is optional on
+// systems without qWave, and does not change any network adapter setting.
+func mediaPriority(conn *net.TCPConn) func() {
+	root := os.Getenv("SystemRoot")
+	if !filepath.IsAbs(root) {
+		return nil
+	}
+	qwave := syscall.NewLazyDLL(filepath.Join(root, "System32", "qwave.dll"))
+	open := qwave.NewProc("QOSCreateHandle")
+	add := qwave.NewProc("QOSAddSocketToFlow")
+	closeHandle := qwave.NewProc("QOSCloseHandle")
+	if open.Find() != nil || add.Find() != nil || closeHandle.Find() != nil {
+		return nil
+	}
+	raw, err := conn.SyscallConn()
+	if err != nil {
+		return nil
+	}
+	version := [2]uint16{1, 0}
+	var handle syscall.Handle
+	ok, _, _ := open.Call(uintptr(unsafe.Pointer(&version)), uintptr(unsafe.Pointer(&handle)))
+	if ok == 0 {
+		return nil
+	}
+	release := func() { closeHandle.Call(uintptr(handle)) }
+	const audioVideo, nonAdaptive = 3, 2
+	var flow uint32
+	err = raw.Control(func(fd uintptr) {
+		ok, _, _ = add.Call(uintptr(handle), fd, 0, audioVideo, nonAdaptive, uintptr(unsafe.Pointer(&flow)))
+	})
+	if err != nil || ok == 0 {
+		release()
+		return nil
+	}
+	return release
+}
 
 type mediaPacket struct {
 	wire       []byte
@@ -40,6 +82,7 @@ type frameWriter struct {
 	err                             error
 	skipped, lostPCM                int
 	maxWrite                        time.Duration
+	written                         int64
 }
 
 func startWriter(conn net.Conn, cancel context.CancelFunc, ui bool) *frameWriter {
@@ -217,6 +260,7 @@ func (w *frameWriter) run() {
 			return
 		}
 		now := time.Now()
+		w.written += int64(len(payload))
 		if elapsed := now.Sub(before); elapsed > w.maxWrite {
 			w.maxWrite = elapsed
 		}
@@ -243,8 +287,8 @@ func (w *frameWriter) finish() error {
 	w.signal()
 	<-w.done
 	if w.ui {
-		fmt.Printf("UI_STATS maxWriteMs=%d skipped=%d droppedAudioMs=%d\n",
-			w.maxWrite.Milliseconds(), w.skipped, w.lostPCM*1000/(audioRate*4))
+		fmt.Printf("UI_STATS maxWriteMs=%d skipped=%d droppedAudioMs=%d bytes=%d\n",
+			w.maxWrite.Milliseconds(), w.skipped, w.lostPCM*1000/(audioRate*4), w.written)
 	}
 	return w.err
 }

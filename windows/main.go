@@ -133,6 +133,14 @@ func sendScreen(ctx context.Context, host, pin string, test, mute, localAudio, u
 	if err := pair(conn, pin); err != nil {
 		return err
 	}
+	if tcp, ok := conn.(*net.TCPConn); ok && !test {
+		if release := mediaPriority(tcp); release != nil {
+			defer release()
+			if ui {
+				fmt.Println("UI_QOS audio-video")
+			}
+		}
+	}
 
 	capture, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -166,16 +174,26 @@ func sendScreen(ctx context.Context, host, pin string, test, mute, localAudio, u
 	} else {
 		fmt.Println("Передаю рабочий стол на ТВ. Ctrl+C останавливает трансляцию.")
 	}
+	var videoStart time.Time
 	sendVideo := func(data []byte, frames int) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		micros := uint64(frames) * 1000000 / frameRate
+		now := time.Now()
+		if frames == 0 {
+			videoStart = now
+		}
+		// The desktop can slow down. Its timeline must still advance with
+		// the audio clock, including intervals with no new picture.
+		micros := uint64(now.Sub(videoStart).Microseconds())
+		if test {
+			micros = uint64(frames) * 1000000 / frameRate
+		}
 		if err := writer.send(data, 0, micros); err != nil {
 			return fmt.Errorf("Телевизор закрыл соединение: %w", err)
 		}
 		if frames == 0 && !mute {
-			audioStart <- time.Now()
+			audioStart <- videoStart
 		}
 		return nil
 	}
@@ -271,18 +289,23 @@ func ffmpegArgs(test, hardware bool) []string {
 	if test {
 		args = append(args, "-re", "-f", "lavfi", "-i", "testsrc2=size=1920x1080:rate=60", "-t", fmt.Sprint(testSeconds))
 	} else if hardware {
-		args = append(args, "-f", "lavfi", "-probesize", "32", "-analyzeduration", "0",
+		// Read one frame ahead while NVENC works. Never fill gaps in wall time
+		// with copies of the previous desktop frame.
+		// Give capture a little headroom. Count only acquired frames, then
+		// pace them at 60 Hz. Reset the pacing clock after a stall over 40 ms.
+		args = append(args, "-filter_threads", "4", "-thread_queue_size", "1", "-f", "lavfi", "-probesize", "32", "-analyzeduration", "0",
 			"-i", "ddagrab=framerate=75:draw_mouse=1",
-			"-vf", "fps=60,hwdownload,format=bgra,"+scale+",format=bgra,setpts=N/(60*TB)",
-			"-an", "-c:v", "h264_nvenc", "-pix_fmt", "bgra", "-preset", "p1", "-tune", "ull",
-			"-zerolatency", "1", "-delay", "0", "-rc-lookahead", "0", "-rc", "cbr", "-b:v", "6500k",
-			"-maxrate", "6500k", "-bufsize", "750k", "-g", "30", "-bf", "0",
+			"-vf", "hwdownload,format=bgra,"+scale+",format=nv12,settb=1/60000,setpts=N*1000,realtime=limit=0.04",
+			"-r", "60",
+			"-an", "-c:v", "h264_nvenc", "-pix_fmt", "nv12", "-preset", "p1", "-tune", "ull",
+			"-zerolatency", "1", "-delay", "2", "-rc-lookahead", "0", "-rc", "vbr", "-cq", "19", "-b:v", "4200k",
+			"-maxrate", "6200k", "-bufsize", "480k", "-g", "20", "-bf", "0",
 			"-profile:v", "baseline", "-level:v", "4.2", "-aud", "1",
-			"-fps_mode", "passthrough", "-f", "h264", "pipe:1")
+			"-fps_mode", "cfr", "-f", "h264", "pipe:1")
 		return args
 	} else {
 		args = append(args, "-f", "gdigrab", "-framerate", "60", "-i", "desktop",
-			"-vf", "fps=60,"+scale)
+			"-vf", scale+",setpts=N/(60*TB)", "-fps_mode", "passthrough")
 	}
 	return append(args, "-an", "-c:v", "libx264", "-pix_fmt", "yuv420p",
 		"-preset", "ultrafast", "-tune", "zerolatency", "-profile:v", "baseline",

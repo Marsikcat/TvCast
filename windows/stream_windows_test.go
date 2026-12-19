@@ -6,12 +6,109 @@ import (
 	"encoding/binary"
 	"io"
 	"net"
+	"os/exec"
+	"strings"
 	"testing"
 	"time"
 )
 
 var key = []byte{0, 0, 0, 1, 9, 16, 0, 0, 1, 103, 10, 0, 0, 0, 1, 101, 77}
 var delta = []byte{0, 0, 1, 9, 16, 0, 0, 1, 65, 123}
+
+// A 2 s pause in capture used to cause the fps filter to encode ~120
+// copies of the old desktop. Exercise the real temporal filters and mux
+// options without recording the desktop or requiring an NVIDIA device.
+func TestDesktopPauseDoesNotRepeatFrames(t *testing.T) {
+	ffmpeg, err := exec.LookPath("ffmpeg.exe")
+	if err != nil {
+		t.Skip("FFmpeg not installed")
+	}
+	for _, hardware := range []bool{false, true} {
+		mode := "software"
+		if hardware {
+			mode = "hardware"
+		}
+		t.Run(mode, func(t *testing.T) {
+			args := ffmpegArgs(false, hardware)
+			input := "color=black:s=128x72:r=75,trim=end_frame=16,geq=lum='16+N*10':cb=128:cr=128,setpts='PTS+if(gte(N,8),150,0)'"
+			probe := []string{"-v", "error", "-nostdin", "-f", "lavfi", "-i", input}
+			for i, arg := range args {
+				switch arg {
+				case "-vf":
+					filters := strings.TrimPrefix(args[i+1], "hwdownload,format=bgra,")
+					probe = append(probe, arg, filters)
+				case "-r", "-fps_mode":
+					probe = append(probe, arg, args[i+1])
+				}
+			}
+			probe = append(probe, "-f", "framemd5", "pipe:1")
+			ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+			defer cancel()
+			output, err := exec.CommandContext(ctx, ffmpeg, probe...).CombinedOutput()
+			if err != nil {
+				t.Fatalf("FFmpeg: %v: %s", err, output)
+			}
+			seen := map[string]bool{}
+			for _, row := range strings.Split(string(output), "\n") {
+				if strings.HasPrefix(row, "#") || strings.TrimSpace(row) == "" {
+					continue
+				}
+				fields := strings.Split(row, ",")
+				hash := strings.TrimSpace(fields[len(fields)-1])
+				if len(fields) != 6 || seen[hash] {
+					t.Fatalf("invalid or repeated frame: %s", row)
+				}
+				seen[hash] = true
+			}
+			if len(seen) != 16 {
+				t.Fatalf("got %d distinct frames, want 16", len(seen))
+			}
+		})
+	}
+}
+
+func TestLoopbackGap(t *testing.T) {
+	var gaps loopbackGaps
+	start := time.Unix(42, 0)
+	at := func(ms int) time.Time { return start.Add(time.Duration(ms) * time.Millisecond) }
+	if gaps.pad(start) {
+		t.Fatal("started before first audio packet")
+	}
+	for i := 0; i <= 100; i += 10 {
+		gaps.active(at(i))
+		if gaps.pad(at(i + 9)) {
+			t.Fatal("inserted silence during continuous input")
+		}
+	}
+	if gaps.pad(at(124)) || !gaps.pad(at(125)) || gaps.pad(at(134)) || !gaps.pad(at(135)) {
+		t.Fatal("idle audio clock")
+	}
+	if !gaps.pad(at(555)) || gaps.pad(at(556)) {
+		t.Fatal("a long stall must not cause a burst")
+	}
+	gaps.active(at(562))
+	if gaps.pad(at(568)) || len(gaps.silence) != 1920 {
+		t.Fatal("resume audio")
+	}
+}
+
+func TestLoopbackClockDuringBlockedRead(t *testing.T) {
+	var gaps loopbackGaps
+	gaps.active(time.Now().Add(-time.Second))
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	packets := 0
+	err := gaps.run(ctx, func(pcm []byte) error {
+		if !bytes.Equal(pcm, make([]byte, 1920)) {
+			t.Fatal("expected 10 ms of stereo silence")
+		}
+		packets++
+		return io.ErrClosedPipe
+	})
+	if err != io.ErrClosedPipe || packets != 1 {
+		t.Fatal("silent clock did not stop on sender error", err, packets)
+	}
+}
 
 func TestRecovery(t *testing.T) {
 	if !isIDR(key) || isIDR(delta) {
