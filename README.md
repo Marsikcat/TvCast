@@ -2,7 +2,7 @@
 
 Трансляция экрана и звука с телефона Android или компьютера Windows на Android TV по локальной сети. Телевизор показывает одноразовый код и QR. Отправитель ищет телевизоры в той же сети. Во время показа интернет не требуется.
 
-[Скачать ТВ 1.9, Android и Windows](https://github.com/Marsikcat/TvCast/releases/tag/tv-1.9-android-1.7) · [Все выпуски](https://github.com/Marsikcat/TvCast/releases) · [Сборка и тесты](#сборка-и-проверка)
+[Скачать Windows 1.9.1, ТВ 1.9 и Android 1.7](https://github.com/Marsikcat/TvCast/releases/tag/windows-1.9.1) · [Все выпуски](https://github.com/Marsikcat/TvCast/releases) · [Сборка и тесты](#сборка-и-проверка)
 
 ![Экран подключения на Android TV](docs/screens/tv.png)
 
@@ -12,7 +12,7 @@
 | --- | --- | --- |
 | Android TV 8 и новее | [ТВ 1.9 · APK](https://github.com/Marsikcat/TvCast/releases/download/tv-1.9-android-1.7/TvCast-TV-1.9.apk) | «Экран по сети» |
 | Телефон с Android 8 и новее | [Android 1.7 · APK](https://github.com/Marsikcat/TvCast/releases/download/tv-1.9-android-1.7/TvCast-Android-1.7.apk) | «Экран на ТВ» |
-| Windows x64 | [Windows · ZIP](https://github.com/Marsikcat/TvCast/releases/download/tv-1.9-android-1.7/TvCast-Windows.zip) | Распакуйте оба EXE в одну папку и запустите `TvCast.exe` |
+| Windows x64 | [Windows 1.9.1 · ZIP](https://github.com/Marsikcat/TvCast/releases/download/windows-1.9.1/TvCast-Windows.zip) | Распакуйте оба EXE в одну папку и запустите `TvCast.exe` |
 
 Для Windows нужны .NET Framework 4.8 с WPF и `ffmpeg.exe` в PATH. Звук приложений на телефоне доступен с Android 10, если приложение разрешает его захват. Для подключения по QR нужен Android-отправитель TvCast.
 
@@ -32,12 +32,13 @@
 
 [Показ с телефона](docs/screens/phone-live.png) · [Показ с ПК](docs/screens/windows-live.png)
 
-Снимки сделаны в эмуляторе и локальном тесте Windows. Адреса и коды на них тестовые. Для перехода на 1.9 обновите приёмник на ТВ и оба EXE в папке Windows. Приложение телефона осталось на версии 1.7.
+Снимки сделаны в эмуляторе и локальном тесте Windows. Адреса и коды на них тестовые. Для обновления Windows до 1.9.1 замените оба EXE. Этот выпуск работает с приёмником ТВ 1.9 и Android 1.7.
 
 ## Выпуски
 
 | Сборки | Содержимое |
 | --- | --- |
+| [Windows 1.9.1](https://github.com/Marsikcat/TvCast/releases/tag/windows-1.9.1) | Исправление накопления задержки, захват рабочего стола в 1080p60 со звуком, приоритет медиатрафика |
 | [ТВ 1.9 и Android 1.7](https://github.com/Marsikcat/TvCast/releases/tag/tv-1.9-android-1.7) | Независимый вывод звука на ТВ, ограниченная очередь отправки Windows и восстановление после задержек |
 | [ТВ 1.8 и Android 1.7](https://github.com/Marsikcat/TvCast/releases/tag/tv-1.8-android-1.7) | Новый интерфейс, Windows с графическим окном, исходники |
 | [ТВ 1.6 и Android 1.5](https://github.com/Marsikcat/TvCast/releases/tag/tv-1.6-android-1.5) | Два варианта приёмника и APK для телефона |
