@@ -162,7 +162,7 @@ final class Receiver implements Runnable {
                     size = PcmPacking.unpack(frame, size, flags);
                     pcmRaw += size;
                     if (audio == null) audio = new PcmOutput();
-                    audio.write(frame, size, micros);
+                    audio.offer(frame, size);
                 } else {
                     int signal = video.target.queue.offer(frame, size, flags, micros);
                     if (feedback && signal != 0) {

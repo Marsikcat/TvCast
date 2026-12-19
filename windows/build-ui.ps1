@@ -12,7 +12,7 @@ try {
     $env:GOCACHE = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\.build\go-cache'))
     & go.exe build -trimpath -ldflags '-s -w' -o "$OutputDirectory\TvCast-Windows.exe" `
         "$PSScriptRoot\main.go" "$PSScriptRoot\audio_windows.go" `
-        "$PSScriptRoot\discover_windows.go" "$PSScriptRoot\process_audio_windows.go"
+        "$PSScriptRoot\discover_windows.go" "$PSScriptRoot\process_audio_windows.go" "$PSScriptRoot\stream_windows.go"
     if ($LASTEXITCODE) { throw 'Windows sender build failed' }
 } finally {
     $env:GOCACHE = $savedCache

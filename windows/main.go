@@ -14,7 +14,6 @@ import (
 	"os/exec"
 	"os/signal"
 	"strings"
-	"sync"
 	"syscall"
 	"time"
 )
@@ -29,15 +28,32 @@ const (
 	audioRate = 48000
 )
 
+var testSeconds = 8
+
 func main() {
 	host := flag.String("tv", "", "IPv4-адрес телевизора")
 	pin := flag.String("code", "", "Шестизначный код с экрана ТВ")
 	test := flag.Bool("test", false, "Передать тестовое изображение вместо рабочего стола")
+	flag.IntVar(&testSeconds, "test-seconds", 8, "Длительность тестового видео в секундах (1–600)")
 	mute := flag.Bool("mute", false, "Отключить передачу звука")
 	localAudio := flag.Bool("local-audio", false, "Оставить звук также на компьютере")
 	discover := flag.Bool("discover", false, "Найти телевизоры и завершить поиск")
 	ui := flag.Bool("ui", false, "Принимать адрес, код и команду остановки от окна приложения")
 	flag.Parse()
+	durationSet := false
+	flag.Visit(func(f *flag.Flag) {
+		if f.Name == "test-seconds" {
+			durationSet = true
+		}
+	})
+	if !*test && durationSet {
+		fmt.Fprintln(os.Stderr, "Для теста добавьте параметр -test")
+		os.Exit(2)
+	}
+	if *test && (testSeconds < 1 || testSeconds > 600) {
+		fmt.Fprintln(os.Stderr, "Длительность теста должна быть от 1 до 600 секунд")
+		os.Exit(2)
+	}
 	if *discover {
 		for _, tv := range discoverTVs() {
 			fmt.Printf("%s\t%s\n", tv.host, strings.ReplaceAll(tv.name, "\t", " "))
@@ -120,7 +136,7 @@ func sendScreen(ctx context.Context, host, pin string, test, mute, localAudio, u
 
 	capture, cancel := context.WithCancel(ctx)
 	defer cancel()
-	writer := frameWriter{conn: conn}
+	writer := startWriter(conn, cancel, ui)
 	audioStart := make(chan time.Time, 1)
 	audioDone := make(chan error, 1)
 	if !mute {
@@ -132,7 +148,7 @@ func sendScreen(ctx context.Context, host, pin string, test, mute, localAudio, u
 				}
 				var err error
 				if test {
-					err = testAudio(capture, send)
+					err = testAudio(capture, started, send)
 				} else {
 					err = captureLoopback(capture, send, !localAudio)
 				}
@@ -150,8 +166,6 @@ func sendScreen(ctx context.Context, host, pin string, test, mute, localAudio, u
 	} else {
 		fmt.Println("Передаю рабочий стол на ТВ. Ctrl+C останавливает трансляцию.")
 	}
-	var measuredAt time.Time
-	var lastFrame int
 	sendVideo := func(data []byte, frames int) error {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -163,16 +177,6 @@ func sendScreen(ctx context.Context, host, pin string, test, mute, localAudio, u
 		if frames == 0 && !mute {
 			audioStart <- time.Now()
 		}
-		if ui {
-			now := time.Now()
-			if frames == 0 {
-				fmt.Println("UI_STARTED")
-				measuredAt = now
-			} else if elapsed := now.Sub(measuredAt); elapsed >= time.Second {
-				fmt.Printf("UI_FPS %.0f\n", float64(frames-lastFrame)/elapsed.Seconds())
-				measuredAt, lastFrame = now, frames
-			}
-		}
 		return nil
 	}
 	frames, streamErr := runVideo(capture, ffmpeg, test, !test, sendVideo)
@@ -181,10 +185,15 @@ func sendScreen(ctx context.Context, host, pin string, test, mute, localAudio, u
 		_, streamErr = runVideo(capture, ffmpeg, false, false, sendVideo)
 	}
 	cancel()
+	var audioErr error
 	if !mute {
-		if err := <-audioDone; err != nil {
-			return fmt.Errorf("Захват звука Windows прервался: %w", err)
-		}
+		audioErr = <-audioDone
+	}
+	if err := writer.finish(); err != nil {
+		return err
+	}
+	if audioErr != nil {
+		return fmt.Errorf("Захват звука Windows прервался: %w", audioErr)
 	}
 	if streamErr != nil {
 		return streamErr
@@ -260,14 +269,14 @@ func ffmpegArgs(test, hardware bool) []string {
 	args := []string{"-hide_banner", "-loglevel", "error", "-nostdin"}
 	scale := "scale=1920:1080:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=1920:1080:(ow-iw)/2:(oh-ih)/2"
 	if test {
-		args = append(args, "-re", "-f", "lavfi", "-i", "testsrc2=size=1920x1080:rate=60", "-t", "8")
+		args = append(args, "-re", "-f", "lavfi", "-i", "testsrc2=size=1920x1080:rate=60", "-t", fmt.Sprint(testSeconds))
 	} else if hardware {
 		args = append(args, "-f", "lavfi", "-probesize", "32", "-analyzeduration", "0",
 			"-i", "ddagrab=framerate=75:draw_mouse=1",
 			"-vf", "fps=60,hwdownload,format=bgra,"+scale+",format=bgra,setpts=N/(60*TB)",
 			"-an", "-c:v", "h264_nvenc", "-pix_fmt", "bgra", "-preset", "p1", "-tune", "ull",
 			"-zerolatency", "1", "-delay", "0", "-rc-lookahead", "0", "-rc", "cbr", "-b:v", "6500k",
-			"-maxrate", "6500k", "-bufsize", "750k", "-g", "60", "-bf", "0",
+			"-maxrate", "6500k", "-bufsize", "750k", "-g", "30", "-bf", "0",
 			"-profile:v", "baseline", "-level:v", "4.2", "-aud", "1",
 			"-fps_mode", "passthrough", "-f", "h264", "pipe:1")
 		return args
@@ -277,52 +286,46 @@ func ffmpegArgs(test, hardware bool) []string {
 	}
 	return append(args, "-an", "-c:v", "libx264", "-pix_fmt", "yuv420p",
 		"-preset", "ultrafast", "-tune", "zerolatency", "-profile:v", "baseline",
-		"-threads", "4", "-g", "60", "-bf", "0", "-crf", "22", "-level:v", "4.2",
+		"-threads", "4", "-g", "30", "-bf", "0", "-crf", "22", "-level:v", "4.2",
 		"-maxrate", "6500k", "-bufsize", "750k",
 		"-x264-params", "aud=1:repeat-headers=1", "-f", "h264", "pipe:1")
 }
 
-type frameWriter struct {
-	conn net.Conn
-	mu   sync.Mutex
-}
-
-func (out *frameWriter) send(frame []byte, flags uint32, micros uint64) error {
-	out.mu.Lock()
-	defer out.mu.Unlock()
-	if err := out.conn.SetWriteDeadline(time.Now().Add(5 * time.Second)); err != nil {
-		return err
-	}
-	var header [16]byte
-	binary.BigEndian.PutUint32(header[:4], uint32(len(frame)))
-	binary.BigEndian.PutUint32(header[4:8], flags)
-	binary.BigEndian.PutUint64(header[8:], micros)
-	buffers := net.Buffers{header[:], frame}
-	_, err := buffers.WriteTo(out.conn)
-	return err
-}
-
-func testAudio(ctx context.Context, send func([]byte) error) error {
-	tick := time.NewTicker(10 * time.Millisecond)
+func testAudio(ctx context.Context, started time.Time, send func([]byte) error) error {
+	const block = 10 * time.Millisecond
+	tick := time.NewTicker(block)
 	defer tick.Stop()
 	pcm := make([]byte, audioRate*4/100)
-	var sampleIndex int
+	// Like WASAPI, base the sample count on the media clock. A slow wakeup
+	// must not shorten every subsequent second of the synthetic soundtrack.
+	sent := 0
 	for {
 		select {
 		case <-ctx.Done():
 			return nil
 		case <-tick.C:
-			for offset := 0; offset < len(pcm); offset += 4 {
-				sample := int16(1800 * math.Sin(2*math.Pi*440*float64(sampleIndex)/audioRate))
-				if sampleIndex%audioRate >= audioRate/5 {
-					sample = 0
-				}
-				binary.LittleEndian.PutUint16(pcm[offset:offset+2], uint16(sample))
-				binary.LittleEndian.PutUint16(pcm[offset+2:offset+4], uint16(sample))
-				sampleIndex++
+			due := int(time.Since(started) / block)
+			if due-sent > 4 {
+				sent = due - 4
 			}
-			if err := send(pcm); err != nil && ctx.Err() == nil {
-				return err
+			for sent < due {
+				sampleIndex := sent * (audioRate / 100)
+				for offset := 0; offset < len(pcm); offset += 4 {
+					// Full-size stereo traffic with a quiet, smoothly gated reference tone.
+					phase := 2 * math.Pi * float64(sampleIndex%audioRate) / audioRate
+					gain := 6.0
+					if n := sampleIndex % (5 * audioRate); n < audioRate/8 {
+						window := math.Sin(math.Pi * float64(n) * 8 / audioRate)
+						gain += 100 * window * window
+					}
+					binary.LittleEndian.PutUint16(pcm[offset:offset+2], uint16(int16(gain*math.Sin(phase*400))))
+					binary.LittleEndian.PutUint16(pcm[offset+2:offset+4], uint16(int16(gain*math.Sin(phase*500))))
+					sampleIndex++
+				}
+				if err := send(pcm); err != nil && ctx.Err() == nil {
+					return err
+				}
+				sent++
 			}
 		}
 	}
