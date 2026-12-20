@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"runtime"
 	"strings"
 	"syscall"
 	"time"
@@ -234,18 +235,19 @@ func runVideo(ctx context.Context, ffmpeg string, test, hardware bool,
 		return 0, err
 	}
 	frames := 0
-	streamErr := splitAVC(output, func(frame []byte) error {
+	streamErr := readVideoChunks(output, func(frame []byte) error {
 		if err := send(frame, frames); err != nil {
 			return err
 		}
 		if frames == 0 && hardware {
-			fmt.Println("Использую Desktop Duplication и NVIDIA NVENC.")
+			fmt.Println("Использую Desktop Duplication.")
 		}
 		frames++
 		return nil
 	})
 	if streamErr != nil {
 		stop()
+		output.Close()
 	}
 	processErr := cmd.Wait()
 	if streamErr != nil {
@@ -289,19 +291,28 @@ func ffmpegArgs(test, hardware bool) []string {
 	if test {
 		args = append(args, "-re", "-f", "lavfi", "-i", "testsrc2=size=1920x1080:rate=60", "-t", fmt.Sprint(testSeconds))
 	} else if hardware {
-		// Read one frame ahead while NVENC works. Never fill gaps in wall time
-		// with copies of the previous desktop frame.
-		// Give capture a little headroom. Count only acquired frames, then
-		// pace them at 60 Hz. Reset the pacing clock after a stall over 40 ms.
-		args = append(args, "-filter_threads", "4", "-thread_queue_size", "1", "-f", "lavfi", "-probesize", "32", "-analyzeduration", "0",
-			"-i", "ddagrab=framerate=75:draw_mouse=1",
-			"-vf", "hwdownload,format=bgra,"+scale+",format=nv12,settb=1/60000,setpts=N*1000,realtime=limit=0.04",
-			"-r", "60",
-			"-an", "-c:v", "h264_nvenc", "-pix_fmt", "nv12", "-preset", "p1", "-tune", "ull",
-			"-zerolatency", "1", "-delay", "2", "-rc-lookahead", "0", "-rc", "vbr", "-cq", "19", "-b:v", "4200k",
+		// Pull directly from Desktop Duplication when the encoder is ready.
+		// Pace acquired frames without filling capture stalls with duplicates.
+		// On larger CPUs x264 can encode each frame immediately. Keep
+		// NVENC on smaller machines to leave room for the foreground app.
+		format := "nv12"
+		encoder := []string{"-c:v", "h264_nvenc", "-preset", "p1", "-tune", "ull",
+			"-zerolatency", "1", "-delay", "2", "-rc-lookahead", "0", "-rc", "vbr",
+			"-cq", "19", "-b:v", "4200k", "-aud", "1"}
+		if runtime.NumCPU() >= 12 {
+			format = "yuv420p"
+			encoder = []string{"-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency",
+				"-threads", "6", "-crf", "22", "-x264-params", "aud=1:repeat-headers=1"}
+		}
+		graph := "ddagrab=framerate=75:draw_mouse=1,hwdownload,format=bgra," + scale +
+			",format=" + format + ",settb=1/60000,setpts=N*1000,realtime=limit=0.04"
+		args = append(args, "-filter_complex_threads", "4", "-filter_complex", graph,
+			"-r", "60", "-an", "-pix_fmt", format)
+		args = append(args, encoder...)
+		args = append(args,
 			"-maxrate", "6200k", "-bufsize", "480k", "-g", "20", "-bf", "0",
-			"-profile:v", "baseline", "-level:v", "4.2", "-aud", "1",
-			"-fps_mode", "cfr", "-f", "h264", "pipe:1")
+			"-profile:v", "baseline", "-level:v", "4.2",
+			"-fps_mode", "cfr", "-flush_packets", "1", "-f", "avi", "pipe:1")
 		return args
 	} else {
 		args = append(args, "-f", "gdigrab", "-framerate", "60", "-i", "desktop",
@@ -311,7 +322,7 @@ func ffmpegArgs(test, hardware bool) []string {
 		"-preset", "ultrafast", "-tune", "zerolatency", "-profile:v", "baseline",
 		"-threads", "4", "-g", "30", "-bf", "0", "-crf", "22", "-level:v", "4.2",
 		"-maxrate", "6500k", "-bufsize", "750k",
-		"-x264-params", "aud=1:repeat-headers=1", "-f", "h264", "pipe:1")
+		"-x264-params", "aud=1:repeat-headers=1", "-flush_packets", "1", "-f", "avi", "pipe:1")
 }
 
 func testAudio(ctx context.Context, started time.Time, send func([]byte) error) error {
@@ -354,49 +365,69 @@ func testAudio(ctx context.Context, started time.Time, send func([]byte) error) 
 	}
 }
 
-// FFmpeg inserts an access unit delimiter (NAL type 9) at the start of each frame.
-// The splitter preserves the SPS/PPS and every slice in the same access unit.
-func splitAVC(input io.Reader, send func([]byte) error) error {
+// FFmpeg writes one size-prefixed Annex B access unit per AVI video chunk.
+// AVI stays local to the pipe. A frame can go to the TV as soon as its last
+// byte arrives, even if capture pauses before the next access unit.
+func readVideoChunks(input io.Reader, send func([]byte) error) error {
 	in := bufio.NewReaderSize(input, 32768)
-	frame := make([]byte, 0, 262144)
-	zeroes, start := 0, 0
-	seenDelimiter, readNalType := false, false
+	var header [12]byte
+	if _, err := io.ReadFull(in, header[:]); err != nil {
+		return err
+	}
+	if string(header[:4]) != "RIFF" || string(header[8:]) != "AVI " {
+		return errors.New("FFmpeg не выдал заголовок AVI")
+	}
+
+	// Only the non-seekable, single video stream produced by ffmpegArgs
+	// is expected here. RIFF pads odd chunk lengths to an even boundary.
+	frame := make([]byte, 0, 65536)
+	media := false
 	for {
-		b, err := in.ReadByte()
-		if err == io.EOF {
-			if seenDelimiter && len(frame) > 0 {
-				return send(frame)
+		if _, err := io.ReadFull(in, header[:8]); err != nil {
+			if err == io.EOF && media {
+				return nil
 			}
-			return nil
-		}
-		if err != nil {
 			return err
 		}
-		if readNalType && b&31 == 9 {
-			if seenDelimiter && start > 0 {
-				if err := send(frame[:start]); err != nil {
-					return err
-				}
-				frame = append(frame[:0], frame[start:]...)
+		tag := string(header[:4])
+		size := int64(binary.LittleEndian.Uint32(header[4:8]))
+		padded := size + size%2
+		if !media && tag == "LIST" {
+			if size < 4 {
+				return errors.New("Повреждён заголовок AVI")
 			}
-			seenDelimiter = true
-		}
-		readNalType = b == 1 && zeroes >= 2
-		if readNalType {
-			prefix := zeroes
-			if prefix > 3 {
-				prefix = 3
+			if _, err := io.ReadFull(in, header[8:]); err != nil {
+				return err
 			}
-			start = len(frame) - prefix
+			if string(header[8:]) == "movi" {
+				media = true
+				continue
+			}
+			padded -= 4
 		}
-		frame = append(frame, b)
-		if len(frame) > maxFrame {
-			return errors.New("Видеокадр превысил допустимый размер")
+		if !media || tag == "JUNK" || tag == "idx1" {
+			if padded > maxFrame {
+				return errors.New("Превышен размер заголовка AVI")
+			}
+			if _, err := io.CopyN(io.Discard, in, padded); err != nil {
+				return err
+			}
+			continue
 		}
-		if b == 0 {
-			zeroes++
-		} else {
-			zeroes = 0
+		if tag != "00dc" || size > maxFrame {
+			return errors.New("Некорректный видеокадр FFmpeg")
+		}
+		if size == 0 {
+			continue
+		}
+		if int64(cap(frame)) < padded {
+			frame = make([]byte, padded)
+		}
+		if _, err := io.ReadFull(in, frame[:padded]); err != nil {
+			return err
+		}
+		if err := send(frame[:size]); err != nil {
+			return err
 		}
 	}
 }

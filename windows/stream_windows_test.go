@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"time"
 )
 
@@ -34,9 +35,12 @@ func TestDesktopPauseDoesNotRepeatFrames(t *testing.T) {
 			probe := []string{"-v", "error", "-nostdin", "-f", "lavfi", "-i", input}
 			for i, arg := range args {
 				switch arg {
-				case "-vf":
-					filters := strings.TrimPrefix(args[i+1], "hwdownload,format=bgra,")
-					probe = append(probe, arg, filters)
+				case "-vf", "-filter_complex":
+					filters := args[i+1]
+					if arg == "-filter_complex" {
+						_, filters, _ = strings.Cut(filters, "hwdownload,format=bgra,")
+					}
+					probe = append(probe, "-vf", filters)
 				case "-r", "-fps_mode":
 					probe = append(probe, arg, args[i+1])
 				}
@@ -64,6 +68,46 @@ func TestDesktopPauseDoesNotRepeatFrames(t *testing.T) {
 				t.Fatalf("got %d distinct frames, want 16", len(seen))
 			}
 		})
+	}
+}
+
+func TestVideoChunks(t *testing.T) {
+	header := []byte("RIFF\xff\xff\xff\xffAVI LIST\x04\x00\x00\x00hdrlLIST\xff\xff\xff\xffmovi")
+	chunk := func(b []byte) []byte {
+		p := binary.LittleEndian.AppendUint32([]byte("00dc"), uint32(len(b)))
+		p = append(p, b...)
+		if len(b)%2 == 1 {
+			p = append(p, 0)
+		}
+		return p
+	}
+	stream := bytes.Join([][]byte{header, chunk(key), chunk(nil), chunk(delta)}, nil)
+	var got [][]byte
+	err := readVideoChunks(bytes.NewReader(stream), func(b []byte) error {
+		got = append(got, bytes.Clone(b))
+		return nil
+	})
+	if err != nil || len(got) != 2 || !bytes.Equal(got[0], key) || !bytes.Equal(got[1], delta) {
+		t.Fatal("broken access units", err, got)
+	}
+	// No following frame, not even EOF, should be needed to send the first.
+	first := io.MultiReader(bytes.NewReader(header), bytes.NewReader(chunk(key)), iotest.ErrReader(io.ErrNoProgress))
+	err = readVideoChunks(iotest.OneByteReader(first), func(b []byte) error {
+		if !bytes.Equal(b, key) {
+			t.Fatal("corrupt first frame")
+		}
+		return io.ErrClosedPipe
+	})
+	if err != io.ErrClosedPipe {
+		t.Fatal("waited for the next chunk or lost the send error", err)
+	}
+	for _, invalid := range [][]byte{
+		header[:10], stream[:len(stream)-1],
+		append(bytes.Clone(header), []byte("00dc\xff\xff\xff\xff")...),
+	} {
+		if readVideoChunks(bytes.NewReader(invalid), func([]byte) error { return nil }) == nil {
+			t.Fatal("accepted invalid or incomplete chunk")
+		}
 	}
 }
 
